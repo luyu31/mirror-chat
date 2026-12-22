@@ -318,6 +318,8 @@ body.mode-normal .viewpill,
 .item .tx span{font-size:11.5px;color:var(--sub);display:block;margin-top:3px}
 .item .ar{color:var(--sub);font-size:15px}
 .item .val{font-size:12.5px;color:var(--sub)}
+.item .ntn{flex:none;width:22px;height:22px;border-radius:50%;background:var(--pri-soft);color:var(--pri);
+  font-size:12px;display:flex;align-items:center;justify-content:center;margin-top:1px}
 
 /* ---------- 底部 tab ---------- */
 .tabbar{
@@ -1255,6 +1257,7 @@ body.rd-off .rdmark{display:none}
         <div class="bpanel" id="bp_disp"></div>
       </div>
       <div class="item" onclick="toggleKeepAlive()"><div class="ic" data-ic="bell"></div><div class="tx"><b>后台保活</b><span>静音循环，切后台不被冻住</span></div><div class="ar" id="kaAr">开</div></div>
+      <div class="item" onclick="openNotiGuide()"><div class="ic" data-ic="bell"></div><div class="tx"><b>通知权限</b><span id="notiStat">检查中…</span></div><div class="ar">›</div></div>
       <div class="item" onclick="openSplash(true)"><div class="ic" data-ic="ban"></div><div class="tx"><b>免责声明</b><span>18+ · 随机生成 · 仅供娱乐</span></div><div class="ar">›</div></div>
     </div>
     <div class="block">
@@ -1331,6 +1334,54 @@ body.rd-off .rdmark{display:none}
       <div class="iconbtn" onclick="ltStarCur()"><span class="ltstar2 off" id="ltStarBtn">☆</span></div>
     </div>
     <div class="mvbody ltpage"><div style="padding:14px" id="ltDetailBody"></div></div>
+  </div>
+
+  <!-- 通知权限引导（鸿蒙 + 卓易通） -->
+  <div class="mvwrap" id="ntPage">
+    <div class="mvhead">
+      <div class="iconbtn" onclick="closeNotiGuide()">‹</div>
+      <b>通知权限</b>
+      <div class="iconbtn" onclick="refreshNotiStat()"><span data-ic="bell" data-ic-size="19"></span></div>
+    </div>
+    <div class="mvbody">
+      <div class="block" style="margin-top:12px">
+        <div class="item" onclick="askNotiPermission()">
+          <div class="ic" data-ic="bell"></div>
+          <div class="tx"><b>允许通知</b><span id="ntState">检查中…</span></div>
+          <div class="ar">›</div>
+        </div>
+        <div class="item" onclick="openAppNotiSettings()">
+          <div class="ic" data-ic="gear"></div>
+          <div class="tx"><b>系统通知设置</b><span>打开系统里的应用通知页面</span></div>
+          <div class="ar">›</div>
+        </div>
+      </div>
+      <div class="section-label">鸿蒙里要手动开的项</div>
+      <div class="block">
+        <div class="item" style="align-items:flex-start">
+          <div class="ntn">1</div>
+          <div class="tx"><b>通知</b><span>设置 › 应用和元服务 › Mirror › 通知<br>允许通知打开 · 关闭「静默通知」· 打开横幅和锁屏通知</span></div>
+        </div>
+        <div class="item" style="align-items:flex-start">
+          <div class="ntn">2</div>
+          <div class="tx"><b>电池</b><span>设置 › 电池<br>关闭省电模式 · 允许「休眠时通知」</span></div>
+        </div>
+        <div class="item" style="align-items:flex-start">
+          <div class="ntn">3</div>
+          <div class="tx"><b>应用启动管理</b><span>设置 › 应用和元服务 › 应用启动管理 › Mirror<br>关闭「自动管理」，勾上允许自启动、关联启动、后台活动</span></div>
+        </div>
+        <div class="item" style="align-items:flex-start">
+          <div class="ntn">4</div>
+          <div class="tx"><b>多任务界面加锁</b><span>多任务界面里下拉 Mirror 卡片加锁，别被一键清理掉</span></div>
+        </div>
+      </div>
+      <div class="hint" style="margin:12px 22px">
+        卓易通是安卓兼容容器，容器里调不到鸿蒙的 Push Kit。<br>
+        所以只有应用还在后台活着（前台服务保活）时才能弹出消息；进程被系统彻底清掉后，收不到任何离线推送。<br>
+        想更稳一点：少用一键清理、别把 Mirror 从多任务里划掉。
+      </div>
+      <div style="height:18px"></div>
+    </div>
   </div>
 
   <!-- 发表 -->
@@ -5243,13 +5294,160 @@ function kaArmUnlock(){
 function toggleKeepAlive(){
   S.settings.keepAlive=!kaOn(); save();
   if(kaOn()) kaStart(); else kaStop();
+  try{ nativeKeepAlive(kaOn()); }catch(e){}   // 原生前台服务一起开关
   refreshSettings&&refreshSettings();
   toast(kaOn()?"后台保活：开":"后台保活：关");
 }
 setTimeout(function(){ try{ if(kaOn()) kaStart(); }catch(e){} },900);
 
+/* ---------------- 通知：原生优先，浏览器兜底 ----------------
+   注意（鸿蒙 + 卓易通）：APK 跑在卓易通这个安卓兼容容器里，容器内调不到鸿蒙 Push Kit，
+   没有厂商推送通道。这里只能做「本地通知」：进程还活着时把新消息弹出来，
+   进程被系统彻底杀掉后收不到任何离线推送。 */
+function notiPlugin(){
+  try{
+    const cap=window.Capacitor;
+    if(!cap) return null;
+    if(cap.Plugins && cap.Plugins.MirrorNotify) return cap.Plugins.MirrorNotify;
+    if(typeof cap.registerPlugin==="function") return cap.registerPlugin("MirrorNotify");
+  }catch(e){}
+  return null;
+}
+const NT={granted:false, native:false, checked:false};
+let notiHinted=false;
+
+function refreshNotiStat(){
+  const txt = NT.granted ? "已开启 · 新消息会提醒"
+            : (NT.checked ? "未开启 · 点这里按步骤打开" : "检查中…");
+  const st=document.getElementById("ntState"), li=document.getElementById("notiStat");
+  if(st) st.textContent=txt;
+  if(li) li.textContent=txt;
+}
+async function notiCheck(){
+  const p=notiPlugin();
+  NT.native=!!p;
+  try{
+    if(p){ const r=await p.checkPermission(); NT.granted=!!(r&&r.granted); }
+    else if(typeof Notification!=="undefined") NT.granted=(Notification.permission==="granted");
+  }catch(e){}
+  NT.checked=true; refreshNotiStat();
+  return NT.granted;
+}
+async function notiRequest(){
+  const p=notiPlugin();
+  try{
+    if(p){ const r=await p.requestPermission(); NT.granted=!!(r&&r.granted); }
+    else if(typeof Notification!=="undefined"){
+      const r=await Notification.requestPermission(); NT.granted=(r==="granted");
+    }
+  }catch(e){}
+  NT.checked=true; refreshNotiStat();
+  return NT.granted;
+}
+async function notiPush(title, body){
+  if(!NT.granted) return false;
+  const p=notiPlugin();
+  if(p){
+    try{ const r=await p.notifyMessage({title:title, body:body}); return !!(r&&r.shown); }catch(e){ return false; }
+  }
+  try{
+    if(typeof Notification!=="undefined" && Notification.permission==="granted"){
+      new Notification(title, {body:body}); return true;
+    }
+  }catch(e){}
+  return false;
+}
+/* 记下每个会话已经提醒到哪条，避免重复弹 */
+const notiSeen={};
+function notiSeenInit(){
+  Object.keys((S&&S.threads)||{}).forEach(function(rid){
+    const th=S.threads[rid]||[]; let last=0;
+    for(let i=0;i<th.length;i++){ const m=th[i]; if(m&&m.from==="him") last=Math.max(last, m.ts||0); }
+    notiSeen[rid]=last||now();
+  });
+}
+function notiScan(){
+  if(!NT.granted) return;
+  const threads=(S&&S.threads)||{};
+  Object.keys(threads).forEach(function(rid){
+    if(!notiSeen[rid]){ notiSeen[rid]=now(); return; }
+    const th=threads[rid]||[]; let hit=null;
+    for(let i=0;i<th.length;i++){
+      const m=th[i];
+      if(m && m.from==="him" && (m.ts||0)>notiSeen[rid]) hit=m;
+    }
+    if(!hit) return;
+    notiSeen[rid]=hit.ts||now();
+    if(!document.hidden) return;                 // 正在用就不打扰
+    let body=hit.text||hit.shown||"";
+    if(hit.type==="shot") body="[截图]";
+    if(!body && hit.imgId) body="[图片]";
+    if(!body) body="[新消息]";
+    const r=(S.roles||[]).find(x=>x.id===rid)||{name:"他"};
+    notiPush(r.name||"他", String(body).slice(0,120));
+  });
+}
+/* 前台服务保活：进程被杀后收不到消息，这里尽量把优先级抬高 */
+function nativeKeepAlive(on){
+  const p=notiPlugin();
+  if(!p) return;
+  try{
+    if(on && p.startKeepAlive) p.startKeepAlive().catch(function(){});
+    if(!on && p.stopKeepAlive) p.stopKeepAlive().catch(function(){});
+  }catch(e){}
+}
+async function notiBoot(){
+  await notiCheck();
+  if(!NT.granted) await notiRequest();     // 启动时请求（Android 13+ 才有系统弹窗）
+  if(kaOn()) nativeKeepAlive(true);
+  if(!NT.granted) notiDeniedHint();
+}
+function notiDeniedHint(){
+  if(NT.granted || notiHinted) return;
+  const nt=document.getElementById("ntPage");
+  if(nt && nt.classList.contains("on")) return;   // 已经在引导页里，不用再弹
+  notiHinted=true;
+  openSheet('<h3>通知没打开</h3><div class="hint">这样新消息可能不会提醒你。<br>卓易通和鸿蒙里还有几项要手动开，跟着引导页一步步来。</div>'+
+    '<div class="opt" onclick="closeSheet();openNotiGuide()">打开通知引导页<span>›</span></div>'+
+    '<div class="opt" onclick="closeSheet()">以后再说<span>›</span></div>');
+}
+function openNotiGuide(){
+  const el=document.getElementById("ntPage"); if(!el) return;
+  el.classList.add("on");
+  refreshNotiStat();
+  notiCheck();
+}
+function closeNotiGuide(){
+  const el=document.getElementById("ntPage"); if(el) el.classList.remove("on");
+}
+async function askNotiPermission(){
+  const ok=await notiRequest();
+  if(ok){ toast("通知已开启"); return; }
+  openSheet('<h3>系统没有给通知权限</h3><div class="hint">去系统设置里打开：设置 › 应用和元服务 › Mirror › 通知，允许通知、关闭静默、打开横幅。</div>'+
+    '<div class="opt" onclick="closeSheet();openAppNotiSettings()">去系统通知设置<span>›</span></div>'+
+    '<div class="opt" onclick="closeSheet()">看引导页的手动项<span>›</span></div>');
+}
+function openAppNotiSettings(){
+  const p=notiPlugin();
+  if(p && p.openNotificationSettings){
+    p.openNotificationSettings().catch(function(){ toast("请在系统设置里找到 Mirror 的通知"); });
+  }else{
+    toast("请在系统设置里找到 Mirror 的通知");
+  }
+}
+function openBatterySettings(){
+  const p=notiPlugin();
+  if(p && p.openBatterySettings){
+    p.openBatterySettings().catch(function(){ toast("请在系统设置 › 电池里调整"); });
+  }else{
+    toast("请在系统设置 › 电池里调整");
+  }
+}
+
 /* ---------------- 系统返回键：一层一层退，不直接退出 ---------------- */
 function backStep(){
+  const nt=document.getElementById("ntPage");
+  if(nt && nt.classList.contains("on")){ closeNotiGuide(); return true; }
   const mask=document.getElementById("mask");
   if(mask && mask.classList.contains("show")){ closeSheet(); return true; }
   const chat=document.getElementById("v-chat");
@@ -9182,6 +9380,7 @@ function setMode(m){
   toast(S.settings.mode==="normal"?"已切到正常模式":"已切到反向字卡模式");
 }
 function refreshSettings(){
+  try{ refreshNotiStat(); }catch(e){}
   const ms=document.getElementById("modeStat");
   if(ms) ms.textContent = (S.settings.mode==="normal") ? "正常模式" : "反向字卡模式";
   const n=(S.imgs||[]).length, d=imgDup();
@@ -9232,6 +9431,7 @@ function acceptSplash(){
     renderHome(); refreshMine();
   }catch(e){}
   maybeShowTut();
+  setTimeout(function(){ try{ notiBoot(); }catch(e){} }, 1200);   // 同意条款后再要通知权限
 }
 function bindSplash(){
   const el=document.getElementById("splash"), b=document.getElementById("spBtn");
@@ -9268,8 +9468,11 @@ function bindSplash(){
   S.roles.forEach(r=>{ threadOf(r.id); });
   try{ offlineCatchUp(); }catch(e){}
   save(); renderHome(); refreshMine(); bindSplash(); maybeShowSplash();
+  notiSeenInit();
+  setTimeout(function(){ try{ if(S.settings.ageOk) notiBoot(); }catch(e){} }, 1500);
   setInterval(sysTick, 9000);
   setInterval(()=>{ try{ pushTick(); herPushTick(); bgRotateTick(); bubbleTick(); renderQuotaTip(); soleTick(); borrowTick(); momTick(); ltTick(); }catch(e){} }, 3000);
+  setInterval(()=>{ try{ notiScan(); }catch(e){} }, 2000);   // 后台收到他的消息：本地通知提醒
   setInterval(()=>{ try{ renderHisCd(); }catch(e){} }, 500);
   setInterval(()=>{
     if(!revMode()) return;

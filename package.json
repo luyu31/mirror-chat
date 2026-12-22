@@ -1,0 +1,18 @@
+{
+  "name": "mirror-android",
+  "version": "0.3.15",
+  "private": true,
+  "description": "Mirror · 反向字卡 (Capacitor Android wrapper)",
+  "scripts": {
+    "sync:web": "node scripts/sync-web.mjs",
+    "android:sync": "npm run sync:web && npx cap sync android",
+    "android:build": "npm run android:sync && cd android && ./gradlew assembleDebug"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.1"
+  },
+  "dependencies": {
+    "@capacitor/core": "^6.2.1",
+    "@capacitor/android": "^6.2.1"
+  }
+}
